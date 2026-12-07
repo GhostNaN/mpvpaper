@@ -12,6 +12,10 @@
 #include <unistd.h>
 #include <sys/eventfd.h>
 
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
+
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "wlr-foreign-toplevel-management-unstable-v1-client-protocol.h"
 #include <wayland-client.h>
@@ -411,6 +415,21 @@ static void *handle_auto_stop(void *_) {
     pthread_exit(NULL);
 }
 
+static void trim_heap(void) {
+#if defined(__GLIBC__)
+    // Trimming walks every arena, no need to do it more than once a second.
+    static time_t last_trim = 0;
+    time_t now = time(NULL);
+    if (now == last_trim)
+        return;
+    last_trim = now;
+
+    int released = malloc_trim(0);
+    if (VERBOSE == 2 && released)
+        cflp_info("Released unused heap memory back to the OS");
+#endif
+}
+
 static void *handle_mpv_events(void *_) {
     pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, NULL);
     int mpv_paused = 0;
@@ -431,6 +450,8 @@ static void *handle_mpv_events(void *_) {
 
         if (event->event_id == MPV_EVENT_SHUTDOWN) {
             exit_mpvpaper(EXIT_SUCCESS);
+        } else if (event->event_id == MPV_EVENT_SEEK || event->event_id == MPV_EVENT_END_FILE) {
+            trim_heap();
         } else if (event->event_id == MPV_EVENT_PROPERTY_CHANGE) {
             if (event->reply_userdata == MPV_OBSERVE_PAUSE) {
                 mpv_get_property(mpv, "pause", MPV_FORMAT_FLAG, &mpv_paused);
