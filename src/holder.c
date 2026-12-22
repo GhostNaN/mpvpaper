@@ -7,6 +7,7 @@
 #include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/wait.h>
 
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "wlr-foreign-toplevel-management-unstable-v1-client-protocol.h"
@@ -74,14 +75,38 @@ static void revive_mpvpaper() {
     execv(path, halt_info.argv_copy);
 }
 
+// Returns true when a process named `name` is currently running.
+// Uses fork + execvp instead of system() so stoplist entries read from
+// ~/.config/mpvpaper/stoplist are passed as a single argv string and
+// can never be interpreted by a shell (e.g. "firefox; rm -rf ~").
+static bool process_is_running(const char *name) {
+    pid_t pid = fork();
+    if (pid < 0) {
+        return false;
+    }
+    if (pid == 0) {
+        // Silence pidof output; only its exit status matters.
+        int devnull = open("/dev/null", O_WRONLY);
+        if (devnull >= 0) {
+            dup2(devnull, STDOUT_FILENO);
+            if (devnull > STDERR_FILENO) {
+                close(devnull);
+            }
+        }
+        execlp("pidof", "pidof", name, (char *)NULL);
+        _exit(127);
+    }
+    int status = 0;
+    if (waitpid(pid, &status, 0) < 0) {
+        return false;
+    }
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
 static void check_stoplist() {
 
-    char pid_name[512] = {0};
-
     for (uint i=0; halt_info.stoplist[i] != NULL; i++) {
-        snprintf(pid_name, sizeof(pid_name), "pidof %s > /dev/null", halt_info.stoplist[i]);
-
-        while (!system(pid_name))
+        while (process_is_running(halt_info.stoplist[i]))
             usleep(100000); // 0.1 sec
     }
     if (!halt_info.auto_stop)
