@@ -246,15 +246,24 @@ static void stop_mpvpaper() {
     new_argv[i+1] = strdup(save_info);
     new_argv[i+2] = NULL;
 
-    // Get the "real" cwd
+    // Resolve the holder binary next to this executable, leaving room for
+    // "mpvpaper-holder" and its terminator. When the path cannot be
+    // determined, fall back to a PATH lookup instead.
     char exe_dir[1024];
-    int cut_point = readlink("/proc/self/exe", exe_dir, sizeof(exe_dir));
-    for (uint i=cut_point; i > 1; i--) {
+    int cut_point = readlink("/proc/self/exe", exe_dir, sizeof(exe_dir) - sizeof("mpvpaper-holder"));
+    if (cut_point < 0) {
+        exit_cleanup();
+        execvp("mpvpaper-holder", new_argv);
+        cflp_error("Failed to stop mpvpaper");
+        exit(EXIT_FAILURE);
+    }
+    for (int i = cut_point; i >= 0; i--) {
         if (exe_dir[i] == '/') {
-            exe_dir[i+1] = '\0';
+            exe_dir[i + 1] = '\0';
             break;
         }
     }
+    exe_dir[cut_point] = '\0';
 
     exit_cleanup();
 
