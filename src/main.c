@@ -11,6 +11,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <sys/eventfd.h>
+#include <sys/wait.h>
 
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "wlr-foreign-toplevel-management-unstable-v1-client-protocol.h"
@@ -309,15 +310,39 @@ static void update_mpv_pause_state(bool *pause_flag, bool new_flag_state, const 
     pthread_mutex_unlock(&halt_mutex);
 }
 
+// Returns true when a process named `name` is currently running.
+// Uses fork + execvp instead of system() so entries read from the
+// pauselist/stoplist config files are passed as a single argv string
+// and can never be interpreted by a shell (e.g. "firefox; rm -rf ~").
+static bool process_is_running(const char *name) {
+    pid_t pid = fork();
+    if (pid < 0) {
+        return false;
+    }
+    if (pid == 0) {
+        // Silence pidof output; only its exit status matters.
+        int devnull = open("/dev/null", O_WRONLY);
+        if (devnull >= 0) {
+            dup2(devnull, STDOUT_FILENO);
+            if (devnull > STDERR_FILENO) {
+                close(devnull);
+            }
+        }
+        execlp("pidof", "pidof", name, (char *)NULL);
+        _exit(127);
+    }
+    int status = 0;
+    if (waitpid(pid, &status, 0) < 0) {
+        return false;
+    }
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
 static char *check_watch_list(char **list) {
 
-    char pid_name[512] = {0};
-
     for (uint i=0; list[i] != NULL; i++) {
-        snprintf(pid_name, sizeof(pid_name), "pidof %s > /dev/null", list[i]);
-
         // Stop if program is open
-        if (!system(pid_name))
+        if (process_is_running(list[i]))
             return list[i];
     }
     return NULL;
@@ -585,16 +610,18 @@ static void init_mpv(const struct wl_state *state) {
 
         char time_pos[10];
         char playlist_pos[10];
-        sscanf(halt_info.save_info, "%s %s", time_pos, playlist_pos);
-
-        if (VERBOSE)
-            cflp_info("Restoring previous time: %s and playlist position: %s", time_pos, playlist_pos);
-        // Save default start pos
-        default_start = mpv_get_property_string(mpv, "start");
-        // Restore video position
-        mpv_command(mpv, (const char *[]){"set", "start", time_pos, NULL});
-        // Recover playlist pos, that is if it's not shuffled...
-        mpv_command(mpv, (const char *[]){"set", "playlist-start", playlist_pos, NULL});
+        // Width-limited: an unbounded %s into these 10-byte buffers
+        // overflows the stack if save_info holds a long token.
+        if (sscanf(halt_info.save_info, "%9s %9s", time_pos, playlist_pos) == 2) {
+            if (VERBOSE)
+                cflp_info("Restoring previous time: %s and playlist position: %s", time_pos, playlist_pos);
+            // Save default start pos
+            default_start = mpv_get_property_string(mpv, "start");
+            // Restore video position
+            mpv_command(mpv, (const char *[]){"set", "start", time_pos, NULL});
+            // Recover playlist pos, that is if it's not shuffled...
+            mpv_command(mpv, (const char *[]){"set", "playlist-start", playlist_pos, NULL});
+        }
     }
 
     // Load media or try loading as playlist file
