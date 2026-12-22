@@ -58,15 +58,20 @@ static struct {
 static void revive_mpvpaper() {
     // Get the "real" cwd
     char exe_dir[1024];
-    int cut_point = readlink("/proc/self/exe", exe_dir, sizeof(exe_dir));
-    for (uint i=cut_point; i > 1; i--) {
-        if (exe_dir[i] == '/') {
-            exe_dir[i+1] = '\0';
-            break;
-        }
-    }
+    // readlink() does not NUL-terminate; check its return value first,
+    // otherwise a failure casts to a huge uint and reads out of bounds.
+    ssize_t len = readlink("/proc/self/exe", exe_dir, sizeof(exe_dir) - 1);
+    if (len <= 0) return;
+    exe_dir[len] = '\0';
 
-    execv(strcat(exe_dir, "mpvpaper"), halt_info.argv_copy);
+    char *last_slash = strrchr(exe_dir, '/');
+    if (!last_slash) return;
+    last_slash[1] = '\0';
+
+    char path[sizeof(exe_dir)];
+    if (snprintf(path, sizeof(path), "%smpvpaper", exe_dir) >= (int)sizeof(path))
+        return;
+    execv(path, halt_info.argv_copy);
 }
 
 static void check_stoplist() {
