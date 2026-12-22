@@ -384,10 +384,9 @@ static void output_description(void *data, struct wl_output *wl_output, const ch
 
     const char *paren = strrchr(description, '(');
     if (paren) {
-        size_t length = paren - description;
-        output->identifier = calloc(length, sizeof(char));
-        strncpy(output->identifier, description, length);
-        output->identifier[length - 1] = '\0';
+        // Identifier is the prefix before '('; strndup keeps every
+        // character and NUL-terminates (including the length-0 case).
+        output->identifier = strndup(description, paren - description);
     } else {
         output->identifier = strdup(description);
     }
