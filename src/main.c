@@ -494,22 +494,27 @@ static void set_init_mpv_options(const struct wl_state *state) {
 
     // Set mpv_options passed
     if (strcmp(mpv_options, "") != 0) {
-        // Create config file name
-        char *opt_config_path = NULL;
-        // Use getpid() to avoid possible race condition with another mpvpaper instance running
-        if (asprintf(&opt_config_path, "/tmp/mpvpaper_%d.config", getpid()) < 0) {
-            cflp_error("Failed to create file path for mpv options config");
+        // Create a private config file. mkstemp() never opens a path that already exists, unlike a name made from the pid
+        char opt_config_path[] = "/tmp/mpvpaper_XXXXXX";
+        int fd = mkstemp(opt_config_path);
+        if (fd < 0) {
+            cflp_error("Failed to create file for mpv options config: %s", strerror(errno));
             exit_mpvpaper(EXIT_FAILURE);
         }
 
         // Put options into config file
-        FILE *file = fopen(opt_config_path, "w");
-        fputs(mpv_options, file);
-        fclose(file);
+        FILE *file = fdopen(fd, "w");
+        bool written = file && fputs(mpv_options, file) != EOF;
+        if (file && fclose(file) != 0)
+            written = false;
+        if (!written) {
+            cflp_error("Failed to write mpv options config: %s", strerror(errno));
+            remove(opt_config_path);
+            exit_mpvpaper(EXIT_FAILURE);
+        }
 
         mpv_load_config_file(mpv, opt_config_path);
         remove(opt_config_path);
-        free(opt_config_path);
     }
 }
 
